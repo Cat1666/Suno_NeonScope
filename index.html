@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NeonScope Visualizer</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Phosphor Icons -->
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+  <style>
+    :root {
+      --theme-color: #00ffcc;
+    }
+    
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #030a08;
+      background-image: 
+        linear-gradient(rgba(0, 255, 204, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 255, 204, 0.05) 1px, transparent 1px);
+      background-size: 40px 40px;
+      overflow: hidden;
+      font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* Dynamic Theme Classes */
+    .bg-theme { background-color: var(--theme-color); }
+    .bg-theme:hover { filter: brightness(1.2); }
+    .text-theme { color: var(--theme-color); }
+    .accent-theme { accent-color: var(--theme-color); }
+    .shadow-theme { box-shadow: 0 0 25px var(--theme-color); }
+    .text-shadow-theme { text-shadow: 0 0 20px var(--theme-color); }
+    
+    /* Custom Scroll/Range */
+    input[type=range] {
+      -webkit-appearance: none;
+      background: rgba(255,255,255,0.1);
+      border-radius: 99px;
+      height: 6px;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      cursor: pointer;
+      box-shadow: 0 0 10px var(--theme-color);
+    }
+
+    /* Glass Panel Transition */
+    #ui-panel {
+      transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.5s ease;
+    }
+    .panel-hidden {
+      transform: translateY(150%);
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Title Logo -->
+  <div class="fixed top-6 left-6 z-20 pointer-events-none">
+    <h1 id="app-title" class="text-3xl font-black text-white tracking-widest uppercase opacity-90 text-shadow-theme transition-all duration-300">DATA-SCOPE</h1>
+  </div>
+
+  <!-- Fullscreen Block Modal (NEW) -->
+  <div id="fs-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm hidden pointer-events-auto">
+    <div class="bg-gray-900 border border-theme p-6 rounded-xl max-w-sm text-center shadow-theme">
+      <i class="ph ph-warning text-4xl text-theme mb-2"></i>
+      <h2 class="text-theme text-xl font-bold mb-3">Fullscreen Restricted</h2>
+      <p class="text-gray-300 text-sm mb-6">Your browser prevents embedded previews from going fullscreen. To experience true fullscreen, pop this app out into a dedicated tab.</p>
+      <div class="flex gap-4 justify-center">
+        <button id="btn-fs-cancel" class="px-5 py-2 rounded border border-white/20 text-gray-300 hover:text-white hover:bg-white/10 transition">Close</button>
+        <button id="btn-fs-popout" class="px-5 py-2 bg-theme text-black font-bold rounded shadow-[0_0_15px_var(--theme-color)] hover:brightness-125 transition">Open in New Tab</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HUD Data Overlay -->
+  <div id="hud-overlay" class="fixed top-20 left-6 z-20 pointer-events-none flex flex-col gap-1 text-[10px] sm:text-xs text-theme opacity-80 font-mono tracking-wider text-shadow-theme drop-shadow-lg">
+    <div id="hud-fps">FPS: 00</div>
+    <div id="hud-sr">SMP RT: --- Hz</div>
+    <div id="hud-fft">FFT: 2048</div>
+    <div class="mt-2" id="hud-peak-l">PEAK L: 0.000</div>
+    <div id="hud-peak-r">PEAK R: 0.000</div>
+    <div class="mt-2" id="hud-bass">BASS: ░░░░░░░░░░</div>
+    <div id="hud-mid">MID : ░░░░░░░░░░</div>
+    <div id="hud-treb">TREB: ░░░░░░░░░░</div>
+  </div>
+
+  <!-- Fullscreen Button -->
+  <button id="btn-fullscreen" class="fixed top-6 right-6 z-40 p-2.5 bg-black/50 border border-white/10 rounded-lg text-theme hover:bg-theme hover:text-black transition shadow-theme pointer-events-auto backdrop-blur-md">
+    <i class="ph ph-corners-out text-xl" id="fs-icon"></i>
+  </button>
+
+  <!-- The Main Canvas -->
+  <canvas id="canvas"></canvas>
+
+  <!-- Bottom UI Container -->
+  <div class="fixed bottom-0 w-full p-4 md:p-6 flex flex-col items-center pointer-events-none z-30">
+    
+    <!-- Controls Panel -->
+    <div id="ui-panel" class="bg-black/60 backdrop-blur-2xl border border-white/10 rounded-2xl p-5 w-full max-w-4xl flex flex-col gap-5 pointer-events-auto shadow-theme transition-all">
+      
+      <!-- Top: Progress Bar -->
+      <div id="progress-container" class="w-full h-1.5 bg-white/10 rounded-full cursor-pointer overflow-hidden hover:h-2.5 transition-all">
+         <div id="progress-bar" class="h-full bg-theme w-0 pointer-events-none transition-all duration-100"></div>
+      </div>
+
+      <!-- Main Controls Row -->
+      <div class="flex flex-col md:flex-row gap-5 items-center justify-between">
+         
+         <!-- Left: Playback & Track Info -->
+         <div class="flex items-center gap-4 w-full md:w-1/3">
+            <button id="btn-play" class="w-12 h-12 flex-shrink-0 flex items-center justify-center bg-white text-black rounded-full hover:bg-gray-200 transition-all shadow-[0_0_15px_rgba(255,255,255,0.4)]">
+               <i class="ph-fill ph-play text-2xl"></i>
+            </button>
+            <div class="flex flex-col overflow-hidden">
+               <span id="track-name" class="text-white font-semibold text-sm truncate w-full">Idle Demo Loop</span>
+               <span id="time-display" class="text-xs text-gray-400 font-mono mt-0.5">00:00 / 00:00</span>
+            </div>
+         </div>
+
+         <!-- Center: Inputs -->
+         <div class="flex flex-1 w-full gap-2 justify-end">
+            <button id="btn-upload" class="px-4 py-2 bg-theme hover:bg-theme rounded-xl text-white text-sm font-bold flex items-center gap-2 transition flex-shrink-0">
+               <i class="ph ph-upload-simple text-lg"></i> <span class="hidden sm:inline">Upload</span>
+            </button>
+            <input type="file" id="file-input" class="hidden" accept="audio/*">
+            
+            <div class="flex-1 relative flex max-w-sm">
+               <input type="text" id="url-input" placeholder="Suno Link or Direct Audio URL..." class="w-full bg-black/50 border border-white/10 border-r-0 rounded-l-xl px-4 py-2 text-white text-sm focus:outline-none focus:bg-black/80 transition">
+               <button id="btn-load-url" class="px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/10 border-l-0 rounded-r-xl text-white text-sm font-medium transition">Load</button>
+            </div>
+         </div>
+      </div>
+
+      <!-- Bottom: Settings -->
+      <div class="flex flex-wrap gap-4 items-center justify-between pt-3 border-t border-white/10">
+         <div class="flex items-center gap-4">
+            <!-- Visualizer Mode -->
+            <div class="flex items-center gap-2 bg-black/40 px-3 py-1.5 rounded-lg border border-white/5">
+               <i class="ph ph-waveform text-gray-400"></i>
+               <select id="mode-select" class="bg-transparent border-none text-white text-sm focus:outline-none cursor-pointer font-medium appearance-none">
+                  <option value="hypercube" class="bg-gray-900 text-white">Hypercube (3D Reactive)</option>
+                  <option value="xy" class="bg-gray-900 text-white">Lissajous (XY Scope)</option>
+                  <option value="waveform" class="bg-gray-900 text-white">Linear Wave</option>
+                  <option value="circular" class="bg-gray-900 text-white">Radial Wave</option>
+               </select>
+            </div>
+            
+            <!-- 3D Phase Toggle -->
+            <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer hover:text-white transition" title="Adds stereo depth to Lissajous mode for standard audio tracks">
+              <input type="checkbox" id="enhance-3d" class="w-4 h-4 rounded border-white/20 accent-theme cursor-pointer" checked>
+              3D Phase Depth
+            </label>
+         </div>
+         
+         <div class="flex items-center gap-5">
+            <!-- Trail Opacity (Persistence) -->
+            <div class="flex items-center gap-2 text-sm text-gray-300" title="Beam persistence / trail length">
+               <i class="ph ph-shooting-star text-lg"></i>
+               <input type="range" id="trail-slider" min="0.05" max="0.5" step="0.01" value="0.1" class="w-24 accent-theme">
+            </div>
+            <!-- Color Picker -->
+            <div class="flex items-center gap-2 text-sm text-gray-300" title="Neon Color">
+               <i class="ph ph-palette text-lg"></i>
+               <input type="color" id="color-picker" value="#00ffcc" class="w-7 h-7 rounded-full cursor-pointer border-0 p-0 bg-transparent hover:scale-110 transition">
+            </div>
+         </div>
+      </div>
+      
+      <!-- Helper Text -->
+      <p class="text-[10px] text-gray-500 text-center -mt-2">Paste a Suno link (e.g., suno.com/s/...) or a direct mp3/wav URL. If CORS blocks a stream, download the file and use Upload.</p>
+    </div>
+    
+    <!-- Toggle UI Button -->
+    <button id="btn-toggle-ui" class="mt-4 px-5 py-1.5 rounded-full bg-white/5 hover:bg-white/10 text-white/50 hover:text-white/90 text-xs backdrop-blur-md transition pointer-events-auto border border-white/10">
+       Hide Controls
+    </button>
+  </div>
+
+  <script>
+    // --- Application State ---
+    let audioCtx = null;
+    let audioEl = new Audio();
+    audioEl.crossOrigin = 'anonymous'; // Required for Web Audio API analysis of external URLs
+    
+    let sourceNode, splitter, analyserL, analyserR, delayNode;
+    let isTrackLoaded = false;
+    let animationId;
+    let uiVisible = true;
+    
+    // UI Elements
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const btnPlay = document.getElementById('btn-play');
+    const btnUpload = document.getElementById('btn-upload');
+    const fileInput = document.getElementById('file-input');
+    const urlInput = document.getElementById('url-input');
+    const btnLoadUrl = document.getElementById('btn-load-url');
+    const trackName = document.getElementById('track-name');
+    const timeDisplay = document.getElementById('time-display');
+    const progressBar = document.getElementById('progress-bar');
+    const progressContainer = document.getElementById('progress-container');
+    const modeSelect = document.getElementById('mode-select');
+    const colorPicker = document.getElementById('color-picker');
+    const trailSlider = document.getElementById('trail-slider');
+    const enhance3d = document.getElementById('enhance-3d');
+    const btnToggleUi = document.getElementById('btn-toggle-ui');
+    const uiPanel = document.getElementById('ui-panel');
+
+    // New HUD & Fullscreen Elements
+    const hudFps = document.getElementById('hud-fps');
+    const hudSr = document.getElementById('hud-sr');
+    const hudPeakL = document.getElementById('hud-peak-l');
+    const hudPeakR = document.getElementById('hud-peak-r');
+    const hudBass = document.getElementById('hud-bass');
+    const hudMid = document.getElementById('hud-mid');
+    const hudTreb = document.getElementById('hud-treb');
+    const btnFullscreen = document.getElementById('btn-fullscreen');
+    const fsIcon = document.getElementById('fs-icon');
+    
+    let lastTime = 0;
+    let frameCount = 0;
+    let fps = 0;
+
+    // --- Web Audio Initialization ---
+    function initAudio() {
+      if (audioCtx) return;
+      
+      // Initialize Context
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      
+      // High FFT size for smooth oscilloscope lines
+      analyserL = audioCtx.createAnalyser();
+      analyserR = audioCtx.createAnalyser();
+      analyserL.fftSize = 2048; 
+      analyserR.fftSize = 2048;
+      
+      hudSr.textContent = `SMP RT: ${audioCtx.sampleRate} Hz`;
+
+      sourceNode = audioCtx.createMediaElementSource(audioEl);
+      splitter = audioCtx.createChannelSplitter(2);
+      
+      // Phase Shift for pseudo-3D on standard stereo audio
+      delayNode = audioCtx.createDelay(1.0);
+      delayNode.delayTime.value = enhance3d.checked ? 0.012 : 0; 
+
+      // Graph Routing
+      sourceNode.connect(splitter);
+      
+      // Left channel direct to L Analyser
+      splitter.connect(analyserL, 0);
+      
+      // Right channel through optional phase shift to R Analyser
+      splitter.connect(delayNode, 1);
+      delayNode.connect(analyserR);
+      
+      // Connect to speakers directly without delay to avoid hearing echoes
+      sourceNode.connect(audioCtx.destination);
+    }
+
+    function ensureAudioContext() {
+      if (!audioCtx) initAudio();
+      if (audioCtx.state === 'suspended') {
+         audioCtx.resume();
+      }
+    }
+
+    // --- Canvas Setup & Resize ---
+    function resize() {
+      // Use devicePixelRatio for super crisp retina rendering
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      canvas.style.width = `${window.innerWidth}px`;
+      canvas.style.height = `${window.innerHeight}px`;
+      ctx.scale(dpr, dpr);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Math helper for 3D Hypercube rotation
+    function rotate3D(p, rx, ry) {
+      let x = p[0], y = p[1], z = p[2];
+      // Pitch
+      let tempY = y * Math.cos(rx) - z * Math.sin(rx);
+      let tempZ = y * Math.sin(rx) + z * Math.cos(rx);
+      y = tempY; z = tempZ;
+      // Yaw
+      let tempX = x * Math.cos(ry) + z * Math.sin(ry);
+      tempZ = -x * Math.sin(ry) + z * Math.cos(ry);
+      x = tempX; z = tempZ;
+      return [x, y, z];
+    }
+
+    // --- Main Render Loop ---
+    function draw() {
+      animationId = requestAnimationFrame(draw);
+      
+      const width = canvas.width / (window.devicePixelRatio || 1);
+      const height = canvas.height / (window.devicePixelRatio || 1);
+      
+      // 1. Fade previous frame (creates persistence / phosphor trails)
+      ctx.globalCompositeOperation = 'source-over';
+      const clearAlpha = parseFloat(trailSlider.value);
+      ctx.fillStyle = `rgba(3, 10, 8, ${clearAlpha})`;
+      ctx.fillRect(0, 0, width, height);
+      
+      // 2. Setup Neon Glow Styles
+      const color = colorPicker.value;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineJoin = 'miter';
+      ctx.lineCap = 'butt';
+      
+      const mode = modeSelect.value;
+      const cx = width / 2;
+      const cy = height / 2;
+      const scale = Math.min(cx, cy) * 0.75;
+      
+      let dataL, dataR, bufferLength;
+      const time = performance.now() * 0.001;
+
+      // Calculate FPS
+      frameCount++;
+      const now = performance.now();
+      if (now - lastTime >= 1000) {
+         fps = frameCount;
+         frameCount = 0;
+         lastTime = now;
+         hudFps.textContent = `FPS: ${fps}`;
+      }
+
+      // Handle Data (Real or Idle Animation)
+      if (!isTrackLoaded || !analyserL) {
+         bufferLength = 2048;
+         dataL = new Float32Array(bufferLength);
+         dataR = new Float32Array(bufferLength);
+         
+         // Idle complex Lissajous knot calculation
+         for(let i = 0; i < bufferLength; i++) {
+            const t = (i / bufferLength) * Math.PI * 2;
+            dataL[i] = Math.sin(3 * t + time) * 0.6 * Math.sin(time * 0.8) + Math.sin(5 * t - time) * 0.2;
+            dataR[i] = Math.sin(4 * t + time * 1.2) * 0.6 * Math.cos(time * 0.5) + Math.cos(6 * t + time) * 0.2;
+         }
+
+         // Update idle HUD data (throttled for performance)
+         if (frameCount % 5 === 0) {
+            hudPeakL.textContent = `PEAK L: ${(Math.random() * 0.4 + 0.4).toFixed(3)}`;
+            hudPeakR.textContent = `PEAK R: ${(Math.random() * 0.4 + 0.4).toFixed(3)}`;
+            hudBass.textContent = `BASS: ░░░░░░░░░░`;
+            hudMid.textContent  = `MID : ░░░░░░░░░░`;
+            hudTreb.textContent = `TREB: ░░░░░░░░░░`;
+         }
+
+      } else {
+         bufferLength = analyserL.frequencyBinCount;
+         dataL = new Float32Array(bufferLength);
+         dataR = new Float32Array(bufferLength);
+         analyserL.getFloatTimeDomainData(dataL);
+         analyserR.getFloatTimeDomainData(dataR);
+
+         // Calculate and display live HUD Telemetry (throttled to every 4 frames)
+         if (frameCount % 4 === 0) {
+            let peakL = 0, peakR = 0;
+            for(let i=0; i<bufferLength; i+=4) { // Sample a subset for speed
+               if(Math.abs(dataL[i]) > peakL) peakL = Math.abs(dataL[i]);
+               if(Math.abs(dataR[i]) > peakR) peakR = Math.abs(dataR[i]);
+            }
+            
+            const freqDataHud = new Uint8Array(analyserL.frequencyBinCount);
+            analyserL.getByteFrequencyData(freqDataHud);
+            
+            let bassSum = 0, midSum = 0, trebSum = 0;
+            for(let i=0; i<8; i++) bassSum += freqDataHud[i];
+            for(let i=8; i<60; i++) midSum += freqDataHud[i];
+            for(let i=60; i<250; i++) trebSum += freqDataHud[i];
+            
+            const makeBar = (val, max, len) => {
+               const filled = Math.min(Math.floor((val / max) * len), len);
+               return '█'.repeat(filled).padEnd(len, '░');
+            };
+
+            hudPeakL.textContent = `PEAK L: ${peakL.toFixed(3)}`;
+            hudPeakR.textContent = `PEAK R: ${peakR.toFixed(3)}`;
+            hudBass.textContent = `BASS: ${makeBar(bassSum, 8*255, 10)}`;
+            hudMid.textContent  = `MID : ${makeBar(midSum, 52*255, 10)}`;
+            hudTreb.textContent = `TREB: ${makeBar(trebSum, 190*255, 10)}`;
+         }
+      }
+
+      ctx.beginPath();
+
+      if (mode === 'hypercube') {
+         // --- Hypercube (Simulated 3D) Mode ---
+         const freqData = analyserL ? new Uint8Array(analyserL.frequencyBinCount) : new Uint8Array(100);
+         if (isTrackLoaded) analyserL.getByteFrequencyData(freqData);
+         else freqData.fill(40);
+         
+         // Extract some frequency bands to drive rotation and scale
+         const bass = isTrackLoaded ? (freqData[2] + freqData[3] + freqData[4]) / (3 * 255) : 0.5 + Math.sin(time*2)*0.2;
+         const mid = isTrackLoaded ? freqData[20] / 255 : 0.4;
+         
+         const size = scale * 0.5 + bass * scale * 0.3;
+         const rotX = time * 0.6 + mid * 0.5;
+         const rotY = time * 0.4;
+
+         // Cube vertices
+         const points = [
+            [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
+            [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]
+         ];
+         // Cube edges
+         const edges = [
+            [0,1], [1,2], [2,3], [3,0],
+            [4,5], [5,6], [6,7], [7,4],
+            [0,4], [1,5], [2,6], [3,7]
+         ];
+
+         edges.forEach((edge, index) => {
+            let p1 = rotate3D(points[edge[0]], rotX, rotY);
+            let p2 = rotate3D(points[edge[1]], rotX, rotY);
+            
+            // Add time-domain waveform wiggle to the 3D lines
+            const w1 = dataL[index * 50] * 60 * mid;
+            const w2 = dataR[index * 50] * 60 * mid;
+
+            // Simple perspective projection
+            const fov = 2.5;
+            const z1 = fov / (fov - p1[2]);
+            const z2 = fov / (fov - p2[2]);
+            
+            ctx.moveTo(cx + p1[0] * size * z1 + w1, cy + p1[1] * size * z1);
+            ctx.lineTo(cx + p2[0] * size * z2 + w2, cy + p2[1] * size * z2);
+         });
+
+      } else if (mode === 'xy') {
+         // --- Lissajous (XY) Mode ---
+         // True oscilloscope mapping: Left to X, Right to Y
+         const step = 2;
+         for(let i = 0; i < bufferLength; i+=step) {
+            const x = cx + dataL[i] * scale * 1.5;
+            const y = cy - dataR[i] * scale * 1.5;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+         }
+      } else if (mode === 'waveform') {
+         // --- Linear Waveform Mode ---
+         const sliceWidth = width / bufferLength;
+         const step = 2;
+         for(let i = 0; i < bufferLength; i+=step) {
+            const x = i * sliceWidth;
+            const y = cy - ((dataL[i] + dataR[i]) / 2) * scale * 1.5;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+         }
+      } else if (mode === 'circular') {
+         // --- Radial Waveform Mode ---
+         const step = 2;
+         for(let i = 0; i < bufferLength; i+=step) {
+            const angle = (i / bufferLength) * Math.PI * 2;
+            const baseR = scale * 0.5;
+            const modR = ((dataL[i] + dataR[i]) / 2) * scale * 0.8;
+            const r = baseR + modR;
+            const x = cx + Math.cos(angle) * r;
+            const y = cy + Math.sin(angle) * r;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+         }
+         ctx.closePath();
+      }
+      
+      // Draw 1: Fast Outer Glow (Data stream effect - Replaces expensive shadowBlur)
+      ctx.lineWidth = 3;
+      const rColor = parseInt(color.slice(1, 3), 16);
+      const gColor = parseInt(color.slice(3, 5), 16);
+      const bColor = parseInt(color.slice(5, 7), 16);
+      ctx.strokeStyle = `rgba(${rColor}, ${gColor}, ${bColor}, 0.4)`;
+      ctx.stroke();
+
+      // Draw 2: Core Bright White Beam (Sharp Data Line)
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    }
+    
+    // Start Animation immediately (Idle Mode)
+    draw();
+
+    // --- UI Interactions ---
+    
+    // Dynamic Theming Update
+    function updateTheme() {
+       document.documentElement.style.setProperty('--theme-color', colorPicker.value);
+    }
+    colorPicker.addEventListener('input', updateTheme);
+    updateTheme();
+
+    // Fullscreen Logic & Popout Fallback
+    const fsModal = document.getElementById('fs-modal');
+    const btnFsCancel = document.getElementById('btn-fs-cancel');
+    const btnFsPopout = document.getElementById('btn-fs-popout');
+
+    btnFsCancel.addEventListener('click', () => fsModal.classList.add('hidden'));
+    
+    btnFsPopout.addEventListener('click', () => {
+        // Clones the app into a fresh, unrestricted tab
+        const htmlContent = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+        const blob = new Blob([htmlContent], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+        fsModal.classList.add('hidden');
+    });
+
+    // Fullscreen Logic
+    btnFullscreen.addEventListener('click', () => {
+      const doc = document.documentElement;
+      const isFS = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
+
+      if (!isFS) {
+        // Attempt true native hardware fullscreen
+        if (doc.requestFullscreen) {
+          doc.requestFullscreen().catch(err => {
+            console.warn("Fullscreen blocked by iframe policy.", err);
+            fsModal.classList.remove('hidden'); // Show Popout Modal
+          });
+        } else if (doc.webkitRequestFullscreen) {
+          doc.webkitRequestFullscreen();
+        } else if (doc.mozRequestFullScreen) {
+          doc.mozRequestFullScreen();
+        } else if (doc.msRequestFullscreen) {
+          doc.msRequestFullscreen();
+        }
+      } else {
+        // Exit fullscreen
+        if (document.exitFullscreen) {
+          document.exitFullscreen();
+        } else if (document.webkitExitFullscreen) {
+          document.webkitExitFullscreen();
+        } else if (document.mozCancelFullScreen) {
+          document.mozCancelFullScreen();
+        } else if (document.msExitFullscreen) {
+          document.msExitFullscreen();
+        }
+      }
+    });
+
+    const updateFsIcon = () => {
+      const isFS = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
+      if (isFS) {
+        fsIcon.classList.replace('ph-corners-out', 'ph-corners-in');
+        document.getElementById('app-title').style.opacity = '0'; // Hide title
+        if (uiVisible) btnToggleUi.click(); // Auto-hide controls in true FS
+      } else {
+        fsIcon.classList.replace('ph-corners-in', 'ph-corners-out');
+        document.getElementById('app-title').style.opacity = '0.9'; // Show title
+      }
+    };
+
+    ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(
+      evt => document.addEventListener(evt, updateFsIcon)
+    );
+
+    // Toggle Controls Panel
+    btnToggleUi.addEventListener('click', () => {
+       uiVisible = !uiVisible;
+       if (uiVisible) {
+          uiPanel.classList.remove('panel-hidden');
+          btnToggleUi.textContent = 'Hide Controls';
+       } else {
+          uiPanel.classList.add('panel-hidden');
+          btnToggleUi.textContent = 'Show Controls';
+       }
+    });
+
+    // 3D Phase Checkbox Update
+    enhance3d.addEventListener('change', (e) => {
+       if (delayNode) delayNode.delayTime.value = e.target.checked ? 0.012 : 0;
+    });
+
+    // Playback Formatting
+    function formatTime(seconds) {
+       if (isNaN(seconds) || !isFinite(seconds)) return "00:00";
+       const m = Math.floor(seconds / 60);
+       const s = Math.floor(seconds % 60);
+       return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    }
+
+    // Audio Event Listeners
+    audioEl.addEventListener('play', () => {
+       btnPlay.innerHTML = '<i class="ph-fill ph-pause text-2xl"></i>';
+    });
+    
+    audioEl.addEventListener('pause', () => {
+       btnPlay.innerHTML = '<i class="ph-fill ph-play text-2xl"></i>';
+    });
+
+    audioEl.addEventListener('timeupdate', () => {
+       const curr = formatTime(audioEl.currentTime);
+       const total = formatTime(audioEl.duration);
+       timeDisplay.textContent = `${curr} / ${total}`;
+       
+       if (audioEl.duration) {
+          progressBar.style.width = (audioEl.currentTime / audioEl.duration * 100) + '%';
+       }
+    });
+
+    // Robust Audio Source Loading handler
+    function loadAndPlaySource(name, safeUrl) {
+       isTrackLoaded = false;
+       trackName.textContent = "Starting playback...";
+
+       // Define event handlers
+       const onCanPlay = () => {
+           trackName.textContent = name;
+           trackName.title = name;
+           isTrackLoaded = true;
+           audioEl.play().catch(err => {
+              console.error("Playback error:", err);
+              trackName.textContent = "Error: Playback Blocked";
+           });
+           cleanup();
+       };
+
+       const onError = () => {
+           cleanup();
+           trackName.textContent = "Error: Load Failed";
+           alert("Failed to play the audio stream. The file format might be unsupported or corrupted.");
+       };
+
+       const cleanup = () => {
+           audioEl.removeEventListener('canplay', onCanPlay);
+           audioEl.removeEventListener('error', onError);
+       };
+
+       // Attach listeners and load
+       audioEl.addEventListener('canplay', onCanPlay);
+       audioEl.addEventListener('error', onError);
+       
+       audioEl.src = safeUrl;
+       audioEl.load();
+    }
+
+    btnPlay.addEventListener('click', () => {
+       ensureAudioContext();
+       if (!isTrackLoaded) return;
+       if (audioEl.paused) audioEl.play();
+       else audioEl.pause();
+    });
+
+    btnUpload.addEventListener('click', () => {
+       ensureAudioContext();
+       fileInput.click();
+    });
+
+    fileInput.addEventListener('change', (e) => {
+       ensureAudioContext();
+       const file = e.target.files[0];
+       if (file) {
+          const url = URL.createObjectURL(file);
+          loadAndPlaySource(file.name, url);
+       }
+       e.target.value = ''; // Reset for re-uploads
+    });
+
+    // Helper to fetch Audio as a Blob to bypass CORS completely
+    async function getSafeAudioUrl(targetUrl) {
+        if (targetUrl.startsWith('blob:') || targetUrl.startsWith('data:')) return targetUrl;
+        
+        // 1. Try Direct Fetch (Suno's CDN sometimes allows it natively)
+        try {
+            const directRes = await fetch(targetUrl);
+            if (directRes.ok) {
+                const blob = await directRes.blob();
+                return URL.createObjectURL(blob);
+            }
+        } catch(e) {
+            console.warn("Direct audio fetch failed:", e);
+        }
+
+        // 2. Fallback to a list of reliable CORS proxies
+        const proxies = [
+            `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
+            `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+            `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`
+        ];
+        
+        for (const proxy of proxies) {
+            try {
+                const res = await fetch(proxy);
+                if (res.ok) {
+                    const blob = await res.blob();
+                    return URL.createObjectURL(blob);
+                }
+            } catch (err) {
+                console.warn(`Proxy failed: ${proxy}`, err);
+            }
+        }
+        
+        console.warn("All audio proxies failed. Falling back to original URL.");
+        return targetUrl;
+    }
+
+    // --- Advanced URL Resolution ---
+    btnLoadUrl.addEventListener('click', async () => {
+       ensureAudioContext();
+       let url = urlInput.value.trim();
+       if (!url) return;
+       
+       let name = "Stream";
+       let finalMp3Url = url;
+
+       try {
+           if (url.includes('suno.com') || url.includes('suno.ai')) {
+               trackName.textContent = "Resolving Suno link...";
+               
+               // 1. Check if UUID is already directly in the URL
+               const uuidMatch = url.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+               if (uuidMatch) {
+                   finalMp3Url = `https://cdn1.suno.ai/${uuidMatch[1]}.mp3`;
+                   name = `Suno Track`;
+               } else {
+                   // 2. Fetch via multiple proxies to resolve shortlink and extract UUID securely
+                   let uuid = null;
+                   const metadataProxies = [
+                       { url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`, type: 'text' },
+                       { url: `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`, type: 'json' }
+                   ];
+
+                   for (const proxy of metadataProxies) {
+                       try {
+                           const res = await fetch(proxy.url);
+                           if (!res.ok) continue;
+
+                           let textContent = "";
+                           if (proxy.type === 'json') {
+                               const data = await res.json();
+                               textContent = data.contents || "";
+                               if (data.url && !uuid) {
+                                   const m = data.url.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+                                   if (m) uuid = m[1];
+                               }
+                           } else {
+                               textContent = await res.text();
+                           }
+
+                           if (!uuid && textContent) {
+                               const m = textContent.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+                               if (m) uuid = m[1];
+                           }
+                           
+                           if (uuid) break; // Found it, exit proxy loop
+                       } catch (err) {
+                           console.warn(`Metadata proxy ${proxy.url} failed.`, err);
+                       }
+                   }
+                   
+                   if (uuid) {
+                       finalMp3Url = `https://cdn1.suno.ai/${uuid}.mp3`;
+                       name = `Suno Track`;
+                   } else {
+                       throw new Error("Could not reach Suno or extract the track ID.");
+                   }
+               }
+           } else {
+               name = url.split('/').pop().split('?')[0] || "URL Stream";
+           }
+
+           // Fetch the MP3 safely, trying direct CDN access first, then proxying as a Blob
+           trackName.textContent = "Buffering Audio...";
+           const safeUrl = await getSafeAudioUrl(finalMp3Url);
+           
+           loadAndPlaySource(name, safeUrl);
+
+       } catch (error) {
+           console.error("Link Resolution Error:", error);
+           trackName.textContent = "Error: Resolution Failed";
+           alert(`Failed to load link:\n${error.message}\n\nPlease try downloading the audio manually and using the 'Upload' button.`);
+       }
+    });
+
+    // Progress Bar Scrubbing
+    progressContainer.addEventListener('click', (e) => {
+       if (!audioEl.duration) return;
+       const rect = progressContainer.getBoundingClientRect();
+       const pos = (e.clientX - rect.left) / rect.width;
+       audioEl.currentTime = pos * audioEl.duration;
+    });
+
+  </script>
+</body>
+</html>
